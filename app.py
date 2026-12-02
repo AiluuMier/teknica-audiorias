@@ -948,14 +948,19 @@ def obtener_correos_notificacion():
         " activo = 1"
     )
     return [row["email"] for row in cursor.fetchall()]
-  except Exception:
+  except Exception as e:
+    print(f"⚠️ ERROR AL OBTENER CORREOS: {type(e).__name__} - {str(e)}")
     return []
 
 
 def enviar_alerta_auditoria(destinatarios, auditor, equipo, items_fallidos):
-  """Construye y envía el correo electrónico de alerta con diagnóstico detallado en consola."""
+  """Construye y envía el correo electrónico de alerta en segundo plano con diagnóstico."""
   if not destinatarios:
     print("⚠️ ALERTA: No se encontraron destinatarios para enviar el correo.")
+    return
+
+  if not app.config.get("MAIL_USERNAME") or not app.config.get("MAIL_PASSWORD"):
+    print("❌ ERROR: Faltan MAIL_USERNAME o MAIL_PASSWORD en las variables de entorno.")
     return
 
   print(f"📧 Intentando enviar correo a: {destinatarios}...")
@@ -976,14 +981,24 @@ Puntos con respuesta "NO":
 Por favor, revise el sistema para tomar las acciones correctivas correspondientes.
 """
 
-  msg = Message(subject=asunto, recipients=destinatarios, body=cuerpo_mensaje)
-  try:
-    mail.send(msg)
-    print("✅ CORREO ENVIADO CON ÉXITO")
-  except Exception as e:
-    print(
-        f"❌ ERROR CRÍTICO AL ENVIAR CORREO: {type(e).__name__} - {str(e)}"
-    )
+  msg = Message(
+      subject=asunto,
+      sender=app.config["MAIL_DEFAULT_SENDER"],
+      recipients=destinatarios,
+      body=cuerpo_mensaje,
+  )
+
+  def _enviar_en_hilo():
+    with app.app_context():
+      try:
+        mail.send(msg)
+        print("✅ CORREO ENVIADO CON ÉXITO")
+      except Exception as e:
+        print(
+            f"❌ ERROR CRÍTICO AL ENVIAR CORREO: {type(e).__name__} - {str(e)}"
+        )
+
+  threading.Thread(target=_enviar_en_hilo, daemon=True).start()
 
 # ============================== Formulario ==============================
 @app.route("/seccion/<seccion_id>", methods=["GET", "POST"])
