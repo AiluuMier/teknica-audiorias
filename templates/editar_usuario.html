@@ -28,6 +28,18 @@
             </select>
           </div>
 
+          <div class="mb-3">
+            <label for="password" class="form-label">Nueva contraseña (opcional):</label>
+            <input
+              type="password"
+              id="password"
+              name="password"
+              class="form-control"
+              autocomplete="new-password"
+              placeholder="Dejar en blanco para mantener la actual"
+            >
+          </div>
+
           <div class="d-flex justify-content-between">
             <button type="submit" class="btn btn-primary">Guardar Cambios</button>
             <a href="{{ url_for('admin_panel') }}" class="btn btn-outline-secondary">Cancelar</a>
