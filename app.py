@@ -1,30 +1,28 @@
+import calendar
 import json
 import os
 import re
 import sqlite3
+import threading
 import time
 import uuid
-import threading
-from datetime import timedelta
+from datetime import datetime, timedelta
 from functools import wraps
 from io import BytesIO
-import calendar
-from datetime import datetime
 import click
 from flask import (
     Flask,
     abort,
     flash,
     g,
+    jsonify,
     redirect,
     render_template,
     request,
-    send_file, 
+    send_file,
     session,
     url_for,
-    jsonify,
 )
-
 from flask_mail import Mail, Message  # NUEVO: Para envío de correos
 from flask_wtf.csrf import CSRFProtect
 from PIL import Image, ImageOps  # NUEVO
@@ -151,9 +149,13 @@ def close_db(_exc):
 def sincronizar_sesion():
   if request.endpoint == "static" or "user_id" not in session:
     return
-  user = get_db().execute(
-      "SELECT rol, activo FROM usuarios WHERE id = ?", (session["user_id"],)
-  ).fetchone()
+  user = (
+      get_db()
+      .execute(
+          "SELECT rol, activo FROM usuarios WHERE id = ?", (session["user_id"],)
+      )
+      .fetchone()
+  )
   if user is None or not user["activo"]:
     session.clear()
     return redirect(url_for("login"))
@@ -248,9 +250,11 @@ def inyectar_avatar():
   """Deja avatar_url y avatar_iniciales disponibles en todas las plantillas."""
   if "user_id" not in session:
     return {}
-  fila = get_db().execute(
-      "SELECT email FROM usuarios WHERE id = ?", (session["user_id"],)
-  ).fetchone()
+  fila = (
+      get_db()
+      .execute("SELECT email FROM usuarios WHERE id = ?", (session["user_id"],))
+      .fetchone()
+  )
   email = fila["email"] if fila else ""
 
   url = None
@@ -395,6 +399,8 @@ def buscar_seccion(seccion_id):
 @rol_required(ROL_ADMIN, ROL_SUPERVISOR)
 def inicio():
   return render_template("index.html", secciones=todas_las_secciones())
+
+
 # ========================== Panel del Supervisor ==========================
 @app.route("/mis-auditorias")
 @rol_required(ROL_SUPERVISOR)
@@ -421,9 +427,7 @@ def mis_auditorias():
   porcentaje = min(100, int((realizadas_mes / meta_mensual) * 100))
 
   # Aviso cuando está finalizando el mes (5 días o menos) y lleva menos de 3
-  alerta_fin_mes = (
-      dias_restantes <= 5 and realizadas_mes < umbral_aviso
-  )
+  alerta_fin_mes = dias_restantes <= 5 and realizadas_mes < umbral_aviso
 
   estadisticas = {
       "mes_actual": mes_actual,
@@ -442,6 +446,7 @@ def mis_auditorias():
       auditorias=auditorias,
       stats=estadisticas,
   )
+
 
 # ========================== Panel de Administración ==========================
 @app.route("/admin")
@@ -468,7 +473,9 @@ def admin_panel():
   meses = sorted(
       {
           r[0]
-          for r in db.execute("SELECT DISTINCT substr(fecha, 1, 7) FROM auditorias")
+          for r in db.execute(
+              "SELECT DISTINCT substr(fecha, 1, 7) FROM auditorias"
+          )
       }
       | {mes_actual},
       reverse=True,
@@ -566,6 +573,7 @@ def admin_panel():
       mes_cerrado=mes_cerrado,
   )
 
+
 # ====================== Detalle y PDF de una auditoría ======================
 def cargar_auditoria(audit_id):
   db = get_db()
@@ -581,7 +589,11 @@ def cargar_auditoria(audit_id):
 
   seccion = buscar_seccion(fila["seccion_id"])
   if seccion is None:
-    seccion = {"id": fila["seccion_id"], "title": fila["titulo"], "subsecciones": []}
+    seccion = {
+        "id": fila["seccion_id"],
+        "title": fila["titulo"],
+        "subsecciones": [],
+    }
 
   a = dict(fila)  # todas las columnas de la tabla
   a["usuario"] = fila["usuario_nombre"]
@@ -661,6 +673,7 @@ def editar_usuario(user_id):
     nuevo_email = request.form.get("email", "").strip().lower()
     nuevo_nombre = request.form.get("nombre", "").strip()
     nuevo_rol = request.form.get("rol", ROL_SUPERVISOR)
+    nueva_password = request.form.get("password", "").strip()
 
     if not nuevo_email or nuevo_rol not in ROLES:
       flash("El correo y el rol son obligatorios.", "error")
@@ -671,10 +684,26 @@ def editar_usuario(user_id):
       return redirect(url_for("editar_usuario", user_id=user_id))
 
     try:
-      db.execute(
-          "UPDATE usuarios SET email = ?, nombre = ?, rol = ? WHERE id = ?",
-          (nuevo_email, nuevo_nombre, nuevo_rol, user_id),
-      )
+      if nueva_password:
+        db.execute(
+            """UPDATE usuarios
+               SET email = ?, nombre = ?, rol = ?, password_hash = ?
+               WHERE id = ?""",
+            (
+                nuevo_email,
+                nuevo_nombre,
+                nuevo_rol,
+                generate_password_hash(nueva_password),
+                user_id,
+            ),
+        )
+      else:
+        db.execute(
+            """UPDATE usuarios
+               SET email = ?, nombre = ?, rol = ?
+               WHERE id = ?""",
+            (nuevo_email, nuevo_nombre, nuevo_rol, user_id),
+        )
       db.commit()
       flash(f"Usuario {nuevo_email} actualizado correctamente.", "ok")
       return redirect(url_for("admin_panel"))
@@ -785,7 +814,8 @@ def api_estadisticas_usuario(usuario_id):
   mes = request.args.get("mes") or datetime.now().strftime("%Y-%m")
 
   realizadas_mes = db.execute(
-      "SELECT COUNT(*) FROM auditorias WHERE usuario_id = ? AND substr(fecha, 1, 7) = ?",
+      "SELECT COUNT(*) FROM auditorias WHERE usuario_id = ? AND substr(fecha,"
+      " 1, 7) = ?",
       (usuario_id, mes),
   ).fetchone()[0]
 
@@ -805,7 +835,8 @@ def api_estadisticas_usuario(usuario_id):
   ).fetchone()[0]
 
   ultima = db.execute(
-      "SELECT fecha, titulo FROM auditorias WHERE usuario_id = ? ORDER BY id DESC LIMIT 1",
+      "SELECT fecha, titulo FROM auditorias WHERE usuario_id = ? ORDER BY id"
+      " DESC LIMIT 1",
       (usuario_id,),
   ).fetchone()
 
@@ -824,8 +855,11 @@ def api_estadisticas_usuario(usuario_id):
       "cumplio_meta": realizadas_mes >= meta_mensual,
       "total_historico": total_historico,
       "cant_no_mes": cant_no_mes,
-      "ultima_auditoria": f"{ultima['fecha']} ({ultima['titulo']})" if ultima else None,
+      "ultima_auditoria": (
+          f"{ultima['fecha']} ({ultima['titulo']})" if ultima else None
+      ),
   })
+
 
 # ============================ Gestión de secciones ============================
 @app.route("/secciones/nueva", methods=["POST"])
@@ -935,50 +969,65 @@ def eliminar_seccion(seccion_id):
   return redirect(url_for("inicio"))
 
 
-# ===================== Funciones de Alertas por Correo (NUEVO) =====================
-def obtener_correos_notificacion():
-  """Consulta la base de datos para obtener los emails de usuarios activos
+# ===================== Funciones de Alertas por Correo =====================
 
-  con rol de administrador o supervisor que deben recibir alertas.
-  """
+
+def obtener_correos_notificacion():
+  """Obtiene los correos de administradores y supervisores activos."""
   try:
     db = get_db()
     cursor = db.execute(
-        "SELECT email FROM usuarios WHERE rol IN ('admin', 'supervisor') AND"
-        " activo = 1"
+        "SELECT email FROM usuarios "
+        "WHERE rol IN ('admin', 'supervisor') AND activo = 1"
     )
-    return [row["email"] for row in cursor.fetchall()]
+    return [row["email"] for row in cursor.fetchall() if row["email"]]
+
   except Exception as e:
-    print(f"⚠️ ERROR AL OBTENER CORREOS: {type(e).__name__} - {str(e)}")
+    print(f"ERROR AL OBTENER CORREOS: {type(e).__name__} - {str(e)}")
     return []
 
 
-def enviar_alerta_auditoria(destinatarios, auditor, equipo, items_fallidos):
-  """Construye y envía el correo electrónico de alerta en segundo plano con diagnóstico."""
+def enviar_alerta_auditoria(
+    destinatarios, auditor, equipo, items_fallidos, detalles
+):
   if not destinatarios:
-    print("⚠️ ALERTA: No se encontraron destinatarios para enviar el correo.")
+    print("No hay destinatarios para enviar la alerta.")
     return
 
   if not app.config.get("MAIL_USERNAME") or not app.config.get("MAIL_PASSWORD"):
-    print("❌ ERROR: Faltan MAIL_USERNAME o MAIL_PASSWORD en las variables de entorno.")
+    print("ERROR: Faltan las credenciales de correo.")
     return
 
-  print(f"📧 Intentando enviar correo a: {destinatarios}...")
+  asunto = f"🚨 Alerta de Auditoría: Respuesta NO en {equipo}"
 
-  asunto = f"🚨 Alerta de Auditoría: Respuesta no deseada en {equipo or 'Equipo sin especificar'}"
-  fallos_texto = "\n".join([f"- {item}" for item in items_fallidos])
+  fallos_texto = "\n".join(
+      f"- {item['pregunta']}"
+      + (f"\n  Observación: {item['observacion']}" if item.get("observacion") else "")
+      for item in items_fallidos
+  )
 
-  cuerpo_mensaje = f"""Se ha registrado una respuesta no deseada ("NO") durante una auditoría.
+  cuerpo_mensaje = f"""
+Se detectó una respuesta NO durante una auditoría.
 
-Detalles de la auditoría:
+DATOS DE LA AUDITORÍA
 -----------------------------------
-Auditor a cargo: {auditor}
-Equipo / Ubicación / Proyecto: {equipo}
 
-Puntos con respuesta "NO":
+Número de auditoría: {detalles['auditoria_id']}
+Formulario: {detalles['formulario']}
+Fecha: {detalles['fecha']}
+Auditor: {auditor}
+Equipo: {equipo}
+Proyecto: {detalles['proyecto']}
+Dirección: {detalles['direccion']}
+Actividad: {detalles['actividad']}
+Supervisor de obra: {detalles['supervisor_obra']}
+
+PREGUNTAS CON RESPUESTA NO
+-----------------------------------
+
 {fallos_texto}
 
-Por favor, revise el sistema para tomar las acciones correctivas correspondientes.
+Por favor, revise la auditoría y gestione las acciones correctivas correspondientes.
 """
 
   msg = Message(
@@ -992,13 +1041,13 @@ Por favor, revise el sistema para tomar las acciones correctivas correspondiente
     with app.app_context():
       try:
         mail.send(msg)
-        print("✅ CORREO ENVIADO CON ÉXITO")
+        print("CORREO DE ALERTA ENVIADO CORRECTAMENTE.")
+
       except Exception as e:
-        print(
-            f"❌ ERROR CRÍTICO AL ENVIAR CORREO: {type(e).__name__} - {str(e)}"
-        )
+        print(f"ERROR AL ENVIAR CORREO: {type(e).__name__} - {str(e)}")
 
   threading.Thread(target=_enviar_en_hilo, daemon=True).start()
+
 
 # ============================== Formulario ==============================
 @app.route("/seccion/<seccion_id>", methods=["GET", "POST"])
@@ -1109,51 +1158,45 @@ def formulario(seccion_id):
     )
     db.commit()
 
+    # Detectar respuestas negativas y enviar alerta automática
     if respuestas_no_deseadas:
       identificador_equipo = numero_equipo or proyecto or seccion["title"]
-      enviar_alerta_en_segundo_plano(identificador_equipo, respuestas_no_deseadas)
+
+      # Obtener administradores y supervisores activos
+      destinatarios = obtener_correos_notificacion()
+
+      # Obtener todas las preguntas respondidas con NO
+      items_fallidos = [
+          {"pregunta": r["pregunta"], "observacion": r["observacion"]}
+          for r in respuestas
+          if r["respuesta"] == "no"
+      ]
+
+      # Información correspondiente a la auditoría
+      detalles_alerta = {
+          "auditoria_id": cur.lastrowid,
+          "formulario": seccion["title"],
+          "fecha": fecha,
+          "proyecto": proyecto,
+          "direccion": direccion,
+          "actividad": actividad,
+          "supervisor_obra": supervisor_obra,
+      }
+
+      # Enviar correo automáticamente
+      enviar_alerta_auditoria(
+          destinatarios=destinatarios,
+          auditor=session.get("nombre", ""),
+          equipo=identificador_equipo,
+          items_fallidos=items_fallidos,
+          detalles=detalles_alerta,
+      )
 
     return render_template(
         "formulario.html", seccion=seccion, form={}, guardado=True
     )
 
   return render_template("formulario.html", seccion=seccion, form={}, guardado=False)
-
- 
-import smtplib
-import threading  # <--- Importante
-from email.message import EmailMessage
-
-
-def enviar_alerta_en_segundo_plano(equipo, items_fallidos):
-  """Envía el correo en un hilo separado para no bloquear la app en Render."""
-
-  def tarea():
-    remitente = "peraltacardozobrenda@gmail.com"
-    clave_app = "cmoaiyqsnqlgjyik"
-    destino = "peraltacardozobrenda@gmail.com"
-
-    try:
-      msg = EmailMessage()
-      msg.set_content(
-          "Se detectó una respuesta NO en la auditoría.\n\nPuntos"
-          " fallidos:\n"
-          + "\n".join([f"- {i}" for i in items_fallidos])
-      )
-      msg["Subject"] = f"🚨 Alerta de Auditoría: {equipo}"
-      msg["From"] = remitente
-      msg["To"] = destino
-
-      with smtplib.SMTP_SSL("smtp.gmail.com", 465) as smtp:
-        smtp.login(remitente, clave_app)
-        smtp.send_message(msg)
-      print(">>> CORREO ENVIADO CON ÉXITO EN SEGUNDO PLANO <<<")
-    except Exception as e:
-      print(f">>> ERROR AL ENVIAR CORREO: {e} <<<")
-
-  # Dispara el envío en un hilo secundario independiente
-  hilo = threading.Thread(target=tarea)
-  hilo.start()
 
 
 if __name__ == "__main__":
